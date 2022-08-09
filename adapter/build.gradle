@@ -1,0 +1,28 @@
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    compileSdkVersion 33
+
+    defaultConfig {
+        minSdkVersion 16
+        targetSdkVersion 33
+    }
+
+    defaultConfig {
+        buildConfigField 'String', 'VERSION_NAME', "\"$VERSION_NAME\""
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_7
+        targetCompatibility JavaVersion.VERSION_1_7
+    }
+}
+
+dependencies {
+    api 'com.applovin:applovin-sdk:[11.2,11.5)'
+    api 'com.startapp:inapp-sdk:[4.10,5)'
+}
+
+apply from: "$rootDir/publish-mavencentral.gradle"

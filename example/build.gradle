@@ -3,14 +3,15 @@ plugins {
 }
 
 android {
-    compileSdkVersion 31
+    compileSdkVersion 33
 
     defaultConfig {
         applicationId 'com.startapp.example.applovin'
         minSdkVersion 16
-        targetSdkVersion 31
+        targetSdkVersion 33
         versionCode 1
         versionName '1.0'
+        multiDexEnabled true
     }
 
     defaultConfig {
@@ -27,9 +28,9 @@ android {
         ]
 
         def mapBody = '\n'
-        ['applovin.ad.banner', 'applovin.ad.mrec', 'applovin.ad.native', 'applovin.ad.interstitial', 'applovin.ad.rewarded'].each {
-            if (local.containsKey(it)) {
-                mapBody += "put(\"$it\", \"${local.get(it)}\");\n"
+        local.entrySet().each {
+            if (it.key.startsWith('applovin.ad.')) {
+                mapBody += "put(\"${it.key}\", \"${it.value}\");\n"
             }
         }
 
@@ -46,7 +47,7 @@ android {
 }
 
 dependencies {
-    implementation 'androidx.appcompat:appcompat:1.4.1'
-
-    implementation 'com.applovin:applovin-sdk:11.1.0'
+    implementation 'androidx.appcompat:appcompat:[1,1.5)'
+    implementation 'androidx.multidex:multidex:[2,3)'
+    implementation project(':adapter')
 }
