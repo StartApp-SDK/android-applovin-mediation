@@ -68,6 +68,7 @@ import com.startapp.sdk.adsbase.adlisteners.AdDisplayListener;
 import com.startapp.sdk.adsbase.adlisteners.AdEventListener;
 import com.startapp.sdk.adsbase.model.AdPreferences;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -143,7 +144,9 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
             return;
         }
 
-        listener.onCompletion(INITIALIZED_SUCCESS, null);
+        if (!ensureInitialized(activity.getApplicationContext(), parameters, listener)) {
+            listener.onCompletion(INITIALIZED_FAILURE, null);
+        }
     }
 
     @Override
@@ -212,7 +215,6 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
         }
 
         final AdPreferences adPreferences = createAdPreferences(parameters);
-        final Bundle customParameters = parameters.getCustomParameters();
         final BannerFormat bannerFormat;
 
         if (format == MaxAdFormat.BANNER) {
@@ -320,19 +322,21 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
             return;
         }
 
+        AdPreferences preferences = createAdPreferences(parameters);
+        String cacheKey = generateKey(adUnitId, preferences.getAdTag());
         StartAppAd ad = null;
 
         synchronized (lock) {
             if (interstitials == null) {
                 interstitials = new HashMap<>();
             } else {
-                ad = interstitials.get(adUnitId);
+                ad = interstitials.get(cacheKey);
             }
 
             if (ad == null) {
                 ad = new StartAppAd(activity.getApplicationContext());
 
-                interstitials.put(adUnitId, ad);
+                interstitials.put(cacheKey, ad);
             }
         }
 
@@ -359,7 +363,7 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
             }
         }
 
-        ad.loadAd(adMode, createAdPreferences(parameters), new AdEventListener() {
+        ad.loadAd(adMode, preferences, new AdEventListener() {
             @Override
             public void onReceiveAd(@NonNull Ad ad) {
                 listener.onInterstitialAdLoaded();
@@ -411,11 +415,13 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
             return;
         }
 
+        AdPreferences preferences = createAdPreferences(parameters);
+        String cacheKey = generateKey(adUnitId, preferences.getAdTag());
         StartAppAd ad = null;
 
         synchronized (lock) {
             if (interstitials != null) {
-                ad = interstitials.remove(adUnitId);
+                ad = interstitials.remove(cacheKey);
             }
         }
 
@@ -424,6 +430,7 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
             return;
         }
 
+        trySetContext(activity, ad);
         boolean shown = ad.showAd(new AdDisplayListener() {
             @Override
             public void adHidden(Ad ad) {
@@ -492,24 +499,24 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
             return;
         }
 
+        AdPreferences adPreferences = createAdPreferences(parameters);
+        adPreferences.setType(Ad.AdType.REWARDED_VIDEO);
+        String cacheKey = generateKey(adUnitId, adPreferences.getAdTag());
         StartAppAd ad = null;
 
         synchronized (lock) {
             if (rewardedVideos == null) {
                 rewardedVideos = new HashMap<>();
             } else {
-                ad = rewardedVideos.get(adUnitId);
+                ad = rewardedVideos.get(cacheKey);
             }
 
             if (ad == null) {
                 ad = new StartAppAd(activity.getApplicationContext());
 
-                rewardedVideos.put(adUnitId, ad);
+                rewardedVideos.put(cacheKey, ad);
             }
         }
-
-        AdPreferences adPreferences = createAdPreferences(parameters);
-        adPreferences.setType(Ad.AdType.REWARDED_VIDEO);
 
         ad.loadAd(StartAppAd.AdMode.REWARDED_VIDEO, adPreferences, new AdEventListener() {
             @Override
@@ -563,11 +570,13 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
             return;
         }
 
+        AdPreferences adPreferences = createAdPreferences(parameters);
+        String cacheKey = generateKey(adUnitId, adPreferences.getAdTag());
         StartAppAd ad = null;
 
         synchronized (lock) {
             if (rewardedVideos != null) {
-                ad = rewardedVideos.remove(adUnitId);
+                ad = rewardedVideos.remove(cacheKey);
             }
         }
 
@@ -584,6 +593,7 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
             listener.onUserRewarded(MaxRewardImpl.createDefault());
         });
 
+        trySetContext(activity, ad);
         boolean shown = ad.showAd(new AdDisplayListener() {
             @Override
             public void adHidden(Ad ad) {
@@ -677,7 +687,7 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
                 }
 
                 ArrayList<NativeAdDetails> nativeAdDetailsList = nativeAd.getNativeAds();
-                if (nativeAdDetailsList == null || nativeAdDetailsList.size() < 1) {
+                if (nativeAdDetailsList == null || nativeAdDetailsList.isEmpty()) {
                     listener.onNativeAdLoadFailed(NO_FILL);
                     return;
                 }
@@ -716,8 +726,29 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
         return serverParameters == null || !StartAppMediationAdapter.class.getName().equals(serverParameters.getString("adapter_class"));
     }
 
+    @SuppressWarnings("RedundantIfStatement")
+    private static boolean isValidAdTag(@Nullable String adTag) {
+        if (adTag == null) {
+            return false;
+        }
+
+        if (adTag.trim().isEmpty()) {
+            return false;
+        }
+
+        if (adTag.equals("default")) {
+            return false;
+        }
+
+        return true;
+    }
+
     @SuppressWarnings("BooleanMethodIsAlwaysInverted")
     private boolean ensureInitialized(@NonNull Context context, @NonNull MaxAdapterParameters parameters) {
+        return ensureInitialized(context, parameters, null);
+    }
+
+    private boolean ensureInitialized(@NonNull Context context, @NonNull MaxAdapterParameters parameters, @Nullable OnCompletionListener listener) {
         Bundle serverParameters = parameters.getServerParameters();
         if (serverParameters == null) {
             if (DEBUG) {
@@ -744,9 +775,16 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
                     StartAppSDK.setTestAdsEnabled(true);
                 }
 
-                StartAppSDK.init(context, appId, false);
                 StartAppSDK.enableMediationMode(context, "applovin", getAdapterVersion());
-                StartAppAd.enableConsent(context, false);
+                StartAppSDK.initParams(context, appId)
+                        .setReturnAdsEnabled(false)
+                        .setCallback(() -> {
+                            if (listener != null) {
+                                listener.onCompletion(INITIALIZED_SUCCESS, null);
+                            }
+                        })
+                        .init();
+
                 initializedAppId = appId;
                 initializedAdUnit = parameters.getAdUnitId();
 
@@ -781,11 +819,6 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
             extrasEditor.putBoolean("medCCPA", AppLovinPrivacySettings.isDoNotSell(context));
         }
 
-        if (AppLovinPrivacySettings.isAgeRestrictedUserSet(context)) {
-            extrasEditor = ensureExtrasEditor(context, extrasEditor);
-            extrasEditor.putBoolean("medAgeRestrict", AppLovinPrivacySettings.isAgeRestrictedUser(context));
-        }
-
         if (extrasEditor != null) {
             extrasEditor.apply();
         }
@@ -804,7 +837,11 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
     @NonNull
     private NativeAdPreferences createNativeAdPreferences(@NonNull MaxAdapterResponseParameters parameters) {
         NativeAdPreferences result = new NativeAdPreferences();
-        result.setAdTag(parameters.getThirdPartyAdPlacementId());
+
+        String thirdPartyAdPlacementId = parameters.getThirdPartyAdPlacementId();
+        if (isValidAdTag(thirdPartyAdPlacementId)) {
+            result.setAdTag(thirdPartyAdPlacementId);
+        }
 
         fillAdPreferences(parameters, result);
 
@@ -855,7 +892,11 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
     @NonNull
     private AdPreferences createAdPreferences(@NonNull MaxAdapterResponseParameters parameters) {
         AdPreferences result = new AdPreferences();
-        result.setAdTag(parameters.getThirdPartyAdPlacementId());
+
+        String thirdPartyAdPlacementId = parameters.getThirdPartyAdPlacementId();
+        if (isValidAdTag(thirdPartyAdPlacementId)) {
+            result.setAdTag(thirdPartyAdPlacementId);
+        }
 
         fillAdPreferences(parameters, result);
         return result;
@@ -871,8 +912,9 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
 
         Bundle customParameters = parameters.getCustomParameters();
         if (customParameters != null) {
-            if (customParameters.containsKey(AD_TAG)) {
-                result.setAdTag(customParameters.getString(AD_TAG));
+            String adTag = customParameters.getString(AD_TAG);
+            if (isValidAdTag(adTag)) {
+                result.setAdTag(adTag);
             }
 
             if (customParameters.containsKey(MIN_CPM)) {
@@ -881,7 +923,7 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
         }
 
         String adUnitId = parameters.getAdUnitId();
-        if (adUnitId != null && adUnitId.length() > 0) {
+        if (adUnitId != null && !adUnitId.isEmpty()) {
             result.setPlacementId(adUnitId);
         }
     }
@@ -999,6 +1041,17 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
         }
     }
 
+    private static void trySetContext(@NonNull Context context, @NonNull StartAppAd ad) {
+        try {
+            // context is an Activity, it is used in GAM
+            Method method = StartAppAd.class.getDeclaredMethod("setContext", Context.class);
+            method.setAccessible(true);
+            method.invoke(ad, context);
+        } catch (Throwable e) {
+            // do nothing
+        }
+    }
+
     @NonNull
     private String debugPrefix() {
         if (DEBUG) {
@@ -1006,5 +1059,13 @@ public class StartAppMediationAdapter extends MediationAdapterBase implements Ma
         }
 
         return "";
+    }
+
+    @NonNull
+    private static String generateKey(@NonNull String adUnitId, @Nullable String adTag) {
+        if (adTag == null || adTag.isEmpty()) {
+            return adUnitId;
+        }
+        return String.format("%s-%s", adUnitId, adTag);
     }
 }
