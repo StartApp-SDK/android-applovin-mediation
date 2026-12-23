@@ -1,4 +1,0 @@
-rootProject.name = "AppLovin - Start.io"
-
-include ':adapter'
-include ':example'
